@@ -5,6 +5,54 @@ require "open3"
 require "tmpdir"
 
 class BackupScriptTest < ActiveSupport::TestCase
+  test "scheduled backup preserves previous snapshots if syncing the publication fails" do
+    Dir.mktmpdir("leave-desk-scheduled-backup") do |directory|
+      target = File.join(directory, "backups")
+      previous = File.join(target, "leave-desk-20261015T000000Z")
+      FileUtils.mkdir_p(previous)
+      File.write(File.join(previous, "database.dump"), "previous snapshot")
+      File.utime(Time.at(0), Time.at(0), previous)
+
+      source = Rails.root.join("deploy/backup.sh").read
+      script = File.join(directory, "backup.sh")
+      File.write(script, source.sub("backup_directory=/var/backups/leave-desk", 'backup_directory="$TEST_BACKUP_DIRECTORY"'))
+      stubs = {
+        "compose.sh" => <<~'SH',
+          case "$*" in
+            *psql*) printf '10\n' ;;
+            *pg_dump*) printf 'new snapshot\n' ;;
+            *pg_restore*) cat >/dev/null ;;
+            *) exit 2 ;;
+          esac
+        SH
+        "df" => "printf 'Avail\\n4294967296\\n'",
+        "sync" => <<~'SH'
+          printf '%s\n' "$*" >> "$TEST_SYNC_LOG"
+          if [ "${FAIL_PARENT_SYNC:-}" = yes ] && [ "$*" = "-- $TEST_BACKUP_DIRECTORY" ]; then
+            exit 73
+          fi
+        SH
+      }
+      stubs.each do |name, body|
+        path = File.join(directory, name)
+        File.write(path, "#!/bin/sh\n#{body}\n")
+        File.chmod(0o700, path)
+      end
+      sync_log = File.join(directory, "sync.log")
+      environment = {
+        "PATH" => "#{directory}:#{ENV.fetch('PATH')}", "TEST_BACKUP_DIRECTORY" => target,
+        "TEST_SYNC_LOG" => sync_log, "FAIL_PARENT_SYNC" => "yes"
+      }
+
+      _output, _error, status = Open3.capture3(environment, "bash", script)
+
+      assert_equal 73, status.exitstatus
+      assert_equal "previous snapshot", File.read(File.join(previous, "database.dump"))
+      source_sync, target_sync = File.readlines(sync_log, chomp: true)
+      assert_includes source_sync, "database.dump.sha256"
+      assert_equal "-- #{target}", target_sync
+    end
+  end
   test "parallel runs in the same second publish separate verifiable backups" do
     with_backup_environment do |directory, environment|
       results = %w[first second].map do |payload|

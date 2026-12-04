@@ -1,11 +1,11 @@
 require "test_helper"
 
 class CacheCleanupConfigurationTest < ActiveSupport::TestCase
-  test "systemd service cleans the running web container cache" do
+  test "systemd service cleans the running web container cache and expired login counters" do
     service = Rails.root.join("deploy/leave-desk-cache-cleanup.service").read
 
     assert_includes service,
-      "ExecStart=/root/projects/leave-desk/current/compose.sh exec -T web bin/rails runner Rails.cache.cleanup"
+      'ExecStart=/root/projects/leave-desk/current/compose.sh exec -T web bin/rails runner "LoginFailureCounter.prune_expired! if defined?(LoginFailureCounter); Rails.cache.cleanup"'
   end
 
   test "systemd timer runs cleanup every fifteen minutes" do

@@ -1,5 +1,5 @@
 [Unit]
-Description=Remove expired Leave Desk cache entries
+Description=Remove expired Leave Desk cache entries and login counters
 Requires=docker.service
 After=docker.service
 
@@ -7,4 +7,4 @@ After=docker.service
 Type=oneshot
 User=root
 WorkingDirectory=/root/projects/leave-desk
-ExecStart=/root/projects/leave-desk/current/compose.sh exec -T web bin/rails runner Rails.cache.cleanup
+ExecStart=/root/projects/leave-desk/current/compose.sh exec -T web bin/rails runner "LoginFailureCounter.prune_expired! if defined?(LoginFailureCounter); Rails.cache.cleanup"

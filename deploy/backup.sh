@@ -50,7 +50,9 @@ if (( available_bytes < minimum_free_bytes )); then
   exit 1
 fi
 
-mv -- "$staging" "$snapshot"
+sync -- "$staging/database.dump" "$staging/database.dump.sha256" "$staging"
+mv -T -- "$staging" "$snapshot"
+sync -- "$backup_directory"
 trap - EXIT
 echo "Backup created: $snapshot"
 
