@@ -31,8 +31,20 @@ services:
         max-file: "3"
     environment:
       POSTGRES_USER: leave_desk
-      POSTGRES_PASSWORD: ${LEAVE_DESK_BOOTSTRAP_DATABASE_PASSWORD}
+      POSTGRES_PASSWORD: ${LEAVE_DESK_BOOTSTRAP_DATABASE_PASSWORD:?Set a separate bootstrap database password}
       POSTGRES_DB: leave_desk_production
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        case "$$POSTGRES_PASSWORD" in
+          ''|generate-a-random-password|generate-another-random-password)
+            echo 'Set a bootstrap database password before starting PostgreSQL' >&2
+            exit 1 ;;
+        esac
+        exec docker-entrypoint.sh "$$@"
+      - postgres-entrypoint
+    command: [postgres]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U leave_desk -d leave_desk_production"]
       interval: 5s

@@ -14,6 +14,14 @@ fi
 : "${LEAVE_DESK_BOOTSTRAP_DATABASE_PASSWORD:?}"
 : "${LEAVE_DESK_RUNTIME_DATABASE_PASSWORD:?}"
 
+for password in "$LEAVE_DESK_BOOTSTRAP_DATABASE_PASSWORD" "$LEAVE_DESK_RUNTIME_DATABASE_PASSWORD"; do
+  case "$password" in
+    generate-a-random-password|generate-another-random-password)
+      echo "Set real bootstrap and runtime database passwords before preparing PostgreSQL" >&2
+      exit 1 ;;
+  esac
+done
+
 if [[ "$LEAVE_DESK_BOOTSTRAP_DATABASE_PASSWORD" == "$LEAVE_DESK_RUNTIME_DATABASE_PASSWORD" ]]; then
   echo "Runtime and bootstrap database passwords must differ" >&2
   exit 1

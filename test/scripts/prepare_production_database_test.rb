@@ -2,8 +2,46 @@ require "test_helper"
 require "fileutils"
 require "open3"
 require "tmpdir"
+require "yaml"
 
 class PrepareProductionDatabaseTest < ActiveSupport::TestCase
+  test "PostgreSQL entrypoint rejects empty and legacy bootstrap passwords before starting" do
+    database = YAML.load_file(Rails.root.join("deploy/compose.yml")).fetch("services").fetch("db")
+    shell, options, logic, argument_zero = database.fetch("entrypoint")
+    command = [ shell, options, logic.gsub("$$", "$"), argument_zero, *database.fetch("command") ]
+
+    Dir.mktmpdir("leave-desk-postgres-entrypoint") do |directory|
+      write_stub(File.join(directory, "docker-entrypoint.sh"), 'printf "%s\n" "$*"')
+      environment = { "PATH" => "#{directory}:#{ENV.fetch('PATH')}" }
+      [ "", "generate-a-random-password", "generate-another-random-password" ].each do |placeholder|
+        stdout, stderr, status = Open3.capture3(environment.merge("POSTGRES_PASSWORD" => placeholder), *command)
+        assert_equal 1, status.exitstatus
+        assert_empty stdout
+        assert_includes stderr, "Set a bootstrap database password"
+      end
+
+      stdout, stderr, status = Open3.capture3(environment.merge("POSTGRES_PASSWORD" => "bootstrap-test"), *command)
+      assert status.success?, stderr
+      assert_equal "postgres\n", stdout
+    end
+  end
+
+  test "database preparation rejects either legacy password before running rails" do
+    script = Rails.root.join("bin/prepare-production-database").to_s
+    environment = {
+      "RAILS_ENV" => "production",
+      "LEAVE_DESK_BOOTSTRAP_DATABASE_PASSWORD" => "bootstrap-test",
+      "LEAVE_DESK_RUNTIME_DATABASE_PASSWORD" => "runtime-test"
+    }
+
+    %w[BOOTSTRAP RUNTIME].each do |role|
+      _output, error, status = Open3.capture3(environment.merge(
+        "LEAVE_DESK_#{role}_DATABASE_PASSWORD" => "generate-a-random-password"), "bash", script, chdir: "/tmp")
+
+      assert_equal 1, status.exitstatus
+      assert_includes error, "Set real bootstrap and runtime database passwords"
+    end
+  end
   test "seeds reference calendars before granting runtime access" do
     Dir.mktmpdir("leave-desk-prepare-database") do |directory|
       bin_directory = File.join(directory, "bin")
