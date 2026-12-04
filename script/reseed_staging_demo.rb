@@ -35,6 +35,7 @@ class StagingDemoReseed
         session_ids = Session.order(:id).pluck(:id)
         calendars = calendar_snapshot
         tables = activity_tables(ids)
+        validate_notification_scope!(tables, ids)
         archive = tables.transform_values { |relation| relation.order(:id).map(&:attributes).as_json }
         raise UnsafeData, "Слишком много записей для демонстрационного пересоздания" if archive.fetch("leave_requests").size > 10_000
         source = [ archive, users.map(&:attributes), identities, calendars, DemoSeedArchive.count ]
@@ -62,8 +63,12 @@ class StagingDemoReseed
   def validate!(users)
     employees = users.select(&:employee?)
     raise UnsafeData, "Не найдены активные demo-сотрудники" if employees.empty?
+    roster_ids = users.map(&:id)
     unless employees.all? { |user| user.manager&.active? && user.manager.manager? && user.manager_id != user.id }
       raise UnsafeData, "Для каждого demo-сотрудника нужен активный руководитель"
+    end
+    unless users.all? { |user| user.manager_id.nil? || roster_ids.include?(user.manager_id) }
+      raise UnsafeData, "Все руководители demo-пользователей должны входить в demo-область"
     end
     unless FederalCalendar.where(year: YEARS).count == YEARS.size && LeaveType.where(code: %w[ANNUAL BIRTHDAY SICK], active: true).count == 3
       raise UnsafeData, "Не настроены календари 2026/2027 или необходимые виды отсутствия"
@@ -74,6 +79,13 @@ class StagingDemoReseed
         raise UnsafeData, "Региональные календари demo-сотрудников должны быть подтверждены"
       end
     end
+  end
+
+  def validate_notification_scope!(tables, roster_ids)
+    outside = tables.fetch("notifications").where.not(recipient_id: roster_ids).distinct.pluck(:recipient_id)
+    return if outside.empty?
+
+    raise UnsafeData, "Уведомления demo-заявок принадлежат получателям вне demo-области"
   end
 
   def user_identities

@@ -80,6 +80,25 @@ class ReseedStagingDemoTest < ActiveSupport::TestCase
     assert_equal before, snapshot
   end
 
+  test "a manager outside the demo roster stops before any write" do
+    outside_manager = User.create!(name: "Outside Manager", email_address: "outside-manager@example.test",
+      password: "test-password", role: :manager)
+    @employees.first.update!(manager: outside_manager)
+    before = snapshot
+
+    assert_raises(StagingDemoReseed::UnsafeData) { @reseed.preview }
+    assert_equal before, snapshot
+  end
+
+  test "a notification held outside the demo roster stops before any write" do
+    notification = Notification.create!(recipient: @outside, leave_request_event: @original.events.created.sole)
+    before = snapshot
+
+    assert_raises(StagingDemoReseed::UnsafeData) { @reseed.preview }
+    assert_equal before, snapshot
+    assert Notification.exists?(notification.id)
+  end
+
   private
 
   def snapshot
