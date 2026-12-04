@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_12_000003) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_000003) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -81,6 +81,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_12_000003) do
     t.check_constraint "jsonb_typeof(transfers) = 'array'::text", name: "federal_calendars_transfers_array"
     t.check_constraint "year >= 2000 AND year <= 2100", name: "federal_calendars_supported_year"
   end
+
+  add_check_constraint "federal_calendars", "NOT jsonb_path_exists(transfers, '$[*]?(@.\"to\" == $\"holidays\"[*])'::jsonpath, jsonb_build_object('holidays', to_jsonb(public_holidays)))", name: "federal_calendars_no_transfers_to_holidays", validate: false
 
   create_table "leave_legal_reviews", force: :cascade do |t|
     t.bigint "leave_request_id", null: false
@@ -224,6 +226,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_12_000003) do
     t.check_constraint "holiday_handling = ANY (ARRAY[0, 1])", name: "leave_types_valid_holiday_handling"
   end
 
+  create_table "login_failure_counters", id: { type: :string, limit: 64 }, force: :cascade do |t|
+    t.integer "failure_count", null: false
+    t.datetime "expires_at", null: false
+    t.index ["expires_at"], name: "index_login_failure_counters_on_expires_at"
+    t.check_constraint "failure_count > 0", name: "login_failure_counters_positive_count"
+  end
+
   create_table "notifications", force: :cascade do |t|
     t.bigint "recipient_id", null: false
     t.bigint "leave_request_event_id"
@@ -253,6 +262,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_12_000003) do
     t.index ["region_id"], name: "index_regional_calendars_on_region_id"
     t.check_constraint "year >= 2000 AND year <= 2100", name: "regional_calendars_supported_year"
   end
+
+  add_check_constraint "regional_calendars", "NOT public_holidays && additional_days_off", name: "regional_calendars_distinct_day_categories", validate: false
 
   create_table "regions", force: :cascade do |t|
     t.string "code", null: false
