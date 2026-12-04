@@ -6,6 +6,22 @@ require "yaml"
 require Rails.root.join("db/migrate/20261015103423_restore_cancelled_request_approval_events")
 
 class AuditCancelledApprovalHistoryTest < ActiveSupport::TestCase
+  include StatutoryLeaveTestHelper
+
+  test "counts a family registration followed by cancellation and rejects duplicate decisions" do
+    prepare_statutory_scenario
+    record = LeaveRequest.create!(employee: @employee, leave_type: @maternity,
+      starts_on: Date.new(2026, 11, 1), ends_on: Date.new(2026, 12, 1))
+    record.register_family!(by: @administrator, legal_review: family_review_attributes.merge(
+      document_starts_on: record.starts_on, document_ends_on: record.ends_on))
+    record.cancel!(by: @employee)
+
+    assert_equal [ 1, 1, 0 ], audit_counts.first(3)
+
+    add_event(record, @administrator, :approved, 0, 1, record.reviewed_at)
+
+    assert_equal [ 1, 0, 1 ], audit_counts.first(3)
+  end
   test "counts only complete ordered histories and confirms the corrective migration" do
     employee = User.create!(name: "Employee", email_address: "audit-employee@example.test",
       password: "test-password")
