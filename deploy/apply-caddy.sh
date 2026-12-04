@@ -58,14 +58,19 @@ cleanup() {
   trap - EXIT HUP INT TERM
 
   if [ "$rollback_needed" -eq 1 ] && [ -n "$backup" ]; then
-    restore=$(mktemp "$configuration_directory/.Caddyfile.restore.XXXXXX")
-    if cp -- "$backup" "$restore" && sync -d "$restore" && mv -f -- "$restore" "$active"; then
-      sync "$configuration_directory"
+    restore=
+    if restore=$(mktemp "$configuration_directory/.Caddyfile.restore.XXXXXX") &&
+        cp -- "$backup" "$restore" && sync -d "$restore" &&
+        mv -f -- "$restore" "$active" && sync "$configuration_directory"; then
       if ! "$release_directory/compose.sh" up -d --force-recreate --no-deps caddy || ! reload_caddy; then
         echo "Caddy rollback restored the file but could not confirm the running configuration" >&2
       fi
     else
-      rm -f -- "$restore"
+      echo "Caddy rollback could not restore the previous file. Backup preserved at $backup" >&2
+      backup=
+      if [ -n "$restore" ]; then
+        rm -f -- "$restore"
+      fi
     fi
   fi
 
@@ -92,6 +97,7 @@ fi
 if [ -f "$active" ]; then
   backup=$(mktemp "$configuration_directory/.Caddyfile.previous.XXXXXX")
   cp -- "$active" "$backup"
+  sync "$backup" "$configuration_directory"
   rollback_needed=1
 fi
 

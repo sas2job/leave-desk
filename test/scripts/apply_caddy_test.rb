@@ -69,6 +69,30 @@ class ApplyCaddyTest < ActiveSupport::TestCase
     end
   end
 
+  test "rollback preserves the previous file when restoring it fails" do
+    with_deployment do |directory, release, environment|
+      File.write(File.join(release, "Caddyfile"), "new configuration")
+      fake_bin = File.join(directory, "bin")
+      FileUtils.mkdir_p(fake_bin)
+      move = File.join(fake_bin, "mv")
+      File.write(move, <<~'SH')
+        #!/bin/sh
+        case "$*" in *.Caddyfile.restore.*) exit 73 ;; esac
+        exec /usr/bin/mv "$@"
+      SH
+      File.chmod(0o700, move)
+
+      _output, error, status = run_apply(release, environment.merge(
+        "PATH" => "#{fake_bin}:#{ENV.fetch('PATH')}", "FAIL_RELOAD_FOR_NEW_CONFIG" => "yes"))
+
+      assert_not status.success?
+      assert_includes error, "Caddy rollback could not restore the previous file"
+      backup, = Dir.glob(File.join(directory, "caddy", ".Caddyfile.previous.*"))
+      assert_includes error, backup
+      assert_equal "old configuration", File.read(backup)
+    end
+  end
+
   test "startup delay is retried before reloading valid configuration" do
     with_deployment do |directory, release, environment|
       File.write(File.join(release, "Caddyfile"), "new configuration")
