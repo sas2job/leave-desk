@@ -86,9 +86,10 @@ class LeaveRequest < ApplicationRecord
       end
 
       previous_status = status
+      lock_employee!
       used_birthday = leave_type.code == "BIRTHDAY" && approved? && starts_on <= employee_today
-      update!(status: :cancelled, birthday_used: birthday_used || used_birthday)
       withdraw_sick_extensions!(by:) if sick_leave?
+      update!(status: :cancelled, birthday_used: birthday_used || used_birthday)
       record_event!(:cancelled, by:, from_status: previous_status)
     end
   end
@@ -206,18 +207,21 @@ class LeaveRequest < ApplicationRecord
         missing_years = calendar_years - calendars.map(&:year)
         raise InvalidTransition, missing_calendars_message(missing_years) if missing_years.any?
 
-        if region_id
-          Region.where(id: region_id).lock("FOR UPDATE").first
-          regional_calendars = RegionalCalendar.where(region_id:, year: calendar_years, complete: true)
-            .order(:year).lock("FOR UPDATE").load
-          missing_regional_years = calendar_years - regional_calendars.map(&:year)
-          if missing_regional_years.any?
-            raise InvalidTransition, "Региональный календарь #{missing_regional_years.join(', ')} года не подтверждён полностью"
-          end
-        end
-
         with_lock do
           raise InvalidTransition, "Календарь заявки уже проверен" unless calendar_unverified?
+
+          # Submission locks the employee before the region. Keep the same
+          # order here so a request for another year cannot deadlock with it.
+          lock_employee!
+          if region_id
+            Region.where(id: region_id).lock("FOR UPDATE").first
+            regional_calendars = RegionalCalendar.where(region_id:, year: calendar_years, complete: true)
+              .order(:year).lock("FOR UPDATE").load
+            missing_regional_years = calendar_years - regional_calendars.map(&:year)
+            if missing_regional_years.any?
+              raise InvalidTransition, "Региональный календарь #{missing_regional_years.join(', ')} года не подтверждён полностью"
+            end
+          end
 
           new_duration = calendar_duration_in_days
           raise InvalidTransition, "Новый расчёт не даёт положительной длительности" unless new_duration&.positive?
@@ -274,14 +278,14 @@ class LeaveRequest < ApplicationRecord
 
   def with_calendar_locks
     if calendar_years.empty?
-      lock_employee_for_creation
+      lock_employee!
       return yield
     end
 
     FederalCalendar.with_year_locks(calendar_years) do
       FederalCalendar.uncached do
         FederalCalendar.where(year: calendar_years).order(:year).lock("FOR UPDATE").load
-        lock_employee_for_creation
+        lock_employee!
         if employee&.region_id
           Region.where(id: employee.region_id).lock("FOR UPDATE").first
           RegionalCalendar.where(region_id: employee.region_id, year: calendar_years)
@@ -292,7 +296,7 @@ class LeaveRequest < ApplicationRecord
     end
   end
 
-  def lock_employee_for_creation
+  def lock_employee!
     locked_employee = User.uncached do
       User.where(id: employee_id).lock("FOR UPDATE").first
     end
@@ -396,14 +400,11 @@ class LeaveRequest < ApplicationRecord
   def review!(new_status:, by:, comment:, legal_review: nil, family_registration: false)
     with_lock do
       raise InvalidTransition, "Сотрудник не может согласовать собственную заявку" if by&.id == employee_id
-      current_employee = User.uncached do
-        User.where(id: employee_id).lock("FOR UPDATE").first
-      end
-      association(:employee).target = current_employee
+      lock_employee!
       authorized = if family_registration
         by&.active? && by.administrator? && family_leave?
       else
-        by && current_employee&.manager_id == by.id && !family_leave?
+        by && employee&.manager_id == by.id && !family_leave?
       end
       raise ReviewNotAuthorized unless authorized
       raise InvalidTransition, "Рассмотреть можно только заявку на рассмотрении" unless pending?

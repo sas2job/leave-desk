@@ -109,6 +109,31 @@ class LeaveRequestCreationManagerConcurrencyTest < ActiveSupport::TestCase
     creation_thread&.join(5)
   end
 
+  test "cancellation waits for a preceding reassignment and notifies the new manager" do
+    request = build_request_from_stale_employee
+    request.save!
+    cancellation_started = Queue.new
+    cancellation_thread = nil
+
+    User.transaction do
+      @employee.update!(manager: @new_manager)
+      cancellation_thread = Thread.new do
+        ApplicationRecord.with_connection do
+          cancellation_started << true
+          request.cancel!(by: @employee)
+        end
+      end
+      Timeout.timeout(5) { cancellation_started.pop }
+      assert_nil cancellation_thread.join(0.1), "cancellation must wait for the reporting line update"
+    end
+
+    Timeout.timeout(5) { cancellation_thread.value }
+    cancellation = request.events.cancelled.sole
+    assert_equal @new_manager.id, cancellation.notifications.sole.recipient_id
+  ensure
+    cancellation_thread&.join(5)
+  end
+
   private
 
   def build_request_from_stale_employee
@@ -119,7 +144,7 @@ class LeaveRequestCreationManagerConcurrencyTest < ActiveSupport::TestCase
   end
 
   def pause_before_employee_lock(request, entered, release)
-    request.define_singleton_method(:lock_employee_for_creation) do
+    request.define_singleton_method(:lock_employee!) do
       entered << true
       release.pop
       super()

@@ -143,6 +143,12 @@ class InternalSickLeaveTest < ActiveSupport::TestCase
     extension = propose(request, Date.new(2026, 10, 20))
     request.cancel!(by: @employee)
     assert_predicate extension.reload, :withdrawn?
+    withdrawal, cancellation = request.events.order(:occurred_at, :id).last(2)
+    assert_predicate withdrawal, :sick_extension_withdrawn?
+    assert_equal LeaveRequest.statuses.fetch("approved"), withdrawal.from_status
+    assert_equal withdrawal.from_status, withdrawal.to_status
+    assert_predicate cancellation, :cancelled?
+    assert_equal withdrawal.to_status, cancellation.from_status
     assert_raises(LeaveRequest::InvalidTransition) { extension.review!(by: @manager, approve: true) }
   end
 
