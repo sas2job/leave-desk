@@ -4,11 +4,8 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
   setup do
     @user = User.create!(name: "Example Employee", email_address: "employee@example.test",
       password: "test-password")
-    @original_cache = Rails.cache
-    Rails.cache = ActiveSupport::Cache::MemoryStore.new
   end
 
-  teardown { Rails.cache = @original_cache }
 
   test "eleven successful logins from one IP do not exhaust the login limit" do
     users = [ @user ] + (1..10).map do |index|
@@ -84,11 +81,24 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
           assert_select ".flash--alert", text: "Неверный адрес электронной почты или пароль."
         end
       end
-      assert LoginRateLimiter.new(ip_address: "127.0.0.1", email_address:).blocked?
+      limiter = LoginRateLimiter.new(ip_address: "127.0.0.1", email_address:)
+      assert_equal :blocked, limiter.attempt { flunk "blocked attempt authenticated" }
     end
 
     post session_path, params: { email_address: @user.email_address, password: "test-password" }
     assert_redirected_to new_session_path
+  end
+
+  test "an email containing NUL is counted as a failed login" do
+    assert_no_difference("Session.count") do
+      assert_difference("LoginFailureCounter.count", 2) do
+        post session_path, params: { email_address: "bad\0email@example.test", password: "test-password" }.to_json,
+          headers: { "CONTENT_TYPE" => "application/json", "ACCEPT" => "text/html" }
+      end
+    end
+
+    assert_response :unprocessable_entity
+    assert_select ".flash--alert", text: /Неверный адрес электронной почты или пароль/
   end
 
   test "rejects inactive user" do
