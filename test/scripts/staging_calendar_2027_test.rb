@@ -59,6 +59,22 @@ class StagingCalendar2027Test < ActiveSupport::TestCase
     assert_equal counts, [ LeaveRequest.count, LeaveRequestEvent.count, Notification.count, LeaveLegalReview.count ]
   end
 
+  test "missing working year is a planned write and requires a matching digest" do
+    preview = @generator.preview
+    @generator.apply!(expected_digest: preview.fetch(:plan_digest))
+    employee = @employees.first
+    year = AnnualLeaveYear.find_by!(employee:, starts_on: Date.new(2027, 1, 1))
+    AnnualLeaveBooking.where(annual_leave_year_id: year.id).delete_all
+    year.delete
+
+    assert_not @generator.preview[:already_applied]
+    assert_raises(StagingCalendar2027::UnsafeData) { @generator.apply!(expected_digest: "0" * 64) }
+    applied = @generator.apply!(expected_digest: @generator.preview.fetch(:plan_digest))
+
+    assert applied[:applied]
+    assert AnnualLeaveYear.exists?(employee:, starts_on: Date.new(2027, 1, 1))
+  end
+
   test "wrong plan digest rolls back generation and profile fills" do
     counts = [ LeaveRequest.count, LeaveRequestEvent.count, Notification.count ]
     assert_raises(StagingCalendar2027::UnsafeData) { @generator.apply!(expected_digest: "0" * 64) }

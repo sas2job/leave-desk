@@ -24,11 +24,12 @@ class StagingCalendar2027
       validate_roster!(employees)
       original_requests = requests_for(employees).to_a
       before = statistics(employees, original_requests)
+      ledger_before = ledger_snapshot(employees)
       snapshot = [ employees.map { |employee| employee.attributes.slice("id", "email_address", "birthday_on", "manager_id", "region_id", "updated_at") },
         employees.map { |employee| [ employee.manager.id, employee.manager.role, employee.manager.active? ] },
         original_requests.map(&:attributes), FederalCalendar.find_by!(year: YEAR).attributes,
         RegionalCalendar.where(year: YEAR).order(:region_id).map(&:attributes),
-        LeaveType.where(code: %w[ANNUAL BIRTHDAY]).order(:code).map(&:attributes) ].to_json
+        LeaveType.where(code: %w[ANNUAL BIRTHDAY]).order(:code).map(&:attributes) ]
       filled_birthdays = []
       employees.each do |employee|
         next if employee.birthday_on.present?
@@ -43,12 +44,14 @@ class StagingCalendar2027
         [ request.employee_id, request.leave_type.code, request.starts_on, request.ends_on,
           request.start_minute, request.end_minute, request.duration_minutes, request.employee_comment ]
       end.sort_by { |row| [ row[0], row[1], row[-1] ] }
-      digest = Digest::SHA256.hexdigest([ snapshot, filled_birthdays, logical_rows ].to_json)
-      changed = new_requests.any? || filled_birthdays.any?
+      ledger_after = ledger_snapshot(employees)
+      ledger_changed = ledger_after != ledger_before
+      digest = Digest::SHA256.hexdigest([ snapshot, ledger_before, filled_birthdays, logical_rows, ledger_after ].to_json)
+      changed = new_requests.any? || filled_birthdays.any? || ledger_changed
       raise UnsafeData, "План 2027 изменился; повторите предварительную проверку" if commit && changed && expected_digest != digest
 
       result = { year: YEAR, employees: employees.size, before:, after: statistics(employees, all_requests),
-        added_requests: new_requests.size, filled_birthdays: filled_birthdays.size,
+        added_requests: new_requests.size, filled_birthdays: filled_birthdays.size, ledger_changed:,
         plan_digest: digest, already_applied: !changed }
       result[:applied] = true if commit && changed
       raise ActiveRecord::Rollback unless commit
@@ -88,6 +91,25 @@ class StagingCalendar2027
   def requests_for(employees)
     LeaveRequest.where(employee_id: employees.map(&:id))
       .where("starts_on <= ? AND ends_on >= ?", DATES.last, DATES.first).includes(:leave_type).order(:id)
+  end
+
+  def ledger_snapshot(employees)
+    years = AnnualLeaveYear.where(employee_id: employees.map(&:id))
+      .order(:employee_id, :starts_on).to_a
+    year_rows = years.map do |year|
+      [ year.employee_id, year.starts_on.iso8601, year.ends_on.iso8601, year.entitlement_days,
+        year.opening_used_minutes, year.reserved_minutes, year.committed_minutes, year.basis ]
+    end
+    years_by_id = years.index_by(&:id)
+    booking_rows = AnnualLeaveBooking.where(annual_leave_year_id: years.map(&:id))
+      .includes(leave_request: :leave_type).map do |booking|
+        request = booking.leave_request
+        year = years_by_id.fetch(booking.annual_leave_year_id)
+        [ year.employee_id, year.starts_on.iso8601, request.leave_type.code,
+          request.starts_on.iso8601, request.ends_on.iso8601, request.employee_comment,
+          booking.status, booking.minutes ]
+      end
+    [ year_rows.sort_by { |row| row.map(&:to_s) }, booking_rows.sort_by { |row| row.map(&:to_s) } ]
   end
 
   def statistics(employees, requests)
