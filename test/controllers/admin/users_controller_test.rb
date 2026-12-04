@@ -2,6 +2,55 @@ require "test_helper"
 
 module Admin
   class UsersControllerTest < ActionDispatch::IntegrationTest
+    test "database email conflicts return form errors for create and update" do
+      sign_in_as(@administrator)
+      address = "concurrent-insert@example.test"
+      existing_address = @manager.email_address
+      concurrent_conflict = proc do |user|
+        user.email_address = existing_address if user.email_address == address
+      end
+      User.set_callback(:save, :before, concurrent_conflict)
+
+      assert_no_difference("User.count") do
+        post admin_users_path, params: { user: { name: "Employee", email_address: address,
+          password: "test-password", role: "employee", active: "1" } }
+        assert_response :unprocessable_entity
+        assert_select ".error-summary li", text: /уже используется/
+
+        patch admin_user_path(@employee), params: { user: { email_address: address } }
+        assert_response :unprocessable_entity
+        assert_select ".error-summary li", text: /уже используется/
+      end
+      assert_equal "employee@example.test", @employee.reload.email_address
+    ensure
+      User.skip_callback(:save, :before, concurrent_conflict) if concurrent_conflict
+    end
+    test "rootless JSON cannot apply a name change while dropping a password change" do
+      sign_in_as(@administrator)
+      original_name = @employee.name
+      original_password_digest = @employee.password_digest
+
+      patch admin_user_path(@employee), params: {
+        name: "Updated name", password: "changed-password", password_confirmation: "changed-password"
+      }, as: :json
+
+      assert_response :bad_request
+      assert_equal original_name, @employee.reload.name
+      assert_equal original_password_digest, @employee.password_digest
+    end
+
+    test "structured active and entitlement fields reject the entire update" do
+      sign_in_as(@administrator)
+      original_name = @employee.name
+
+      %i[active extended_annual_leave annual_base_days annual_additional_days annual_leave_basis].each do |field|
+        patch admin_user_path(@employee), params: { user: { name: "Updated name", field => [ "1" ] } }, as: :json
+
+        assert_response :bad_request
+        assert_equal original_name, @employee.reload.name
+      end
+    end
+
   test "rejects manager identifier outside database range" do
     sign_in_as(@administrator)
 

@@ -23,6 +23,40 @@ class LeaveRequestsControllerTest < ActionDispatch::IntegrationTest
     sign_in_as(@employee)
   end
 
+  test "rootless JSON cannot create a full day from a partial day submission" do
+    assert_no_difference("LeaveRequest.count") do
+      post leave_requests_path, params: {
+        leave_type_id: @leave_type.id, starts_on: "2026-11-10", ends_on: "2026-11-10",
+        start_time: "13:00", end_time: "14:00", full_day: "0"
+      }, as: :json
+    end
+
+    assert_response :bad_request
+  end
+
+  test "structured request fields are rejected before filtering or time defaults" do
+    attributes = { leave_type_id: @leave_type.id, starts_on: "2026-11-10", ends_on: "2026-11-10" }
+
+    %i[start_time end_time full_day starts_on ends_on leave_type_id employee_comment].each do |field|
+      assert_no_difference("LeaveRequest.count") do
+        post leave_requests_path, params: { leave_request: attributes.merge(field => { value: "13:00" }) }, as: :json
+      end
+
+      assert_response :bad_request
+    end
+  end
+
+  test "date with a time suffix is rejected and preserved in the form" do
+    assert_no_difference("LeaveRequest.count") do
+      post leave_requests_path, params: { leave_request: {
+        leave_type_id: @leave_type.id, starts_on: "2026-11-10T00:00", ends_on: "2026-11-10"
+      } }
+    end
+
+    assert_response :unprocessable_entity
+    assert_select "input[name='leave_request[starts_on]'][value='2026-11-10T00:00']"
+  end
+
   test "missing dates return validation errors without creating a request" do
     %i[starts_on ends_on].each do |missing_date|
       attributes = {

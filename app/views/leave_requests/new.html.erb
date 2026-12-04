@@ -114,18 +114,19 @@
           <span>Весь день <small>Все выбранные календарные даты целиком (00:00–24:00)</small></span>
         </label>
       <% end %>
-      <div class="field" data-time-field>
+      <% full_day_only = @leave_request.leave_type&.full_day_only? %>
+      <%= tag.div class: "field", data: { time_field: true }, hidden: full_day_only do %>
         <%= form.label :start_time, "Время начала" %>
         <%= form.select :start_time, LeaveRequest::START_TIME_OPTIONS,
-          { selected: form.object.start_time }, required: true, data: { workday_start: true } %>
-      </div>
-      <div class="field" data-time-field>
+          { selected: form.object.start_time }, required: true, disabled: full_day_only, data: { workday_start: true } %>
+      <% end %>
+      <%= tag.div class: "field", data: { time_field: true }, hidden: full_day_only do %>
         <%= form.label :end_time, "Время окончания" %>
         <%= form.select :end_time, LeaveRequest::END_TIME_OPTIONS,
-          { selected: form.object.end_time }, required: true, data: { workday_end: true },
+          { selected: form.object.end_time }, required: true, disabled: full_day_only, data: { workday_end: true },
           aria: { describedby: "leave_request_end_time_error" } %>
         <p id="leave_request_end_time_error" class="field-error" aria-live="polite" hidden></p>
-      </div>
+      <% end %>
       <%= tag.p class: "field-hint field--full leave-time-hint", data: { partial_day_hint: true },
         hidden: @leave_request.leave_type.nil? || @leave_request.leave_type.full_day_only? do %>
         Снимите отметку «Весь день», чтобы указать время начала первого и окончания последнего дня с шагом 15 минут в пределах 09:00–18:00. Промежуточные даты входят целиком.

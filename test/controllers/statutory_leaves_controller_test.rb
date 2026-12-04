@@ -4,6 +4,39 @@ class StatutoryLeavesControllerTest < ActionDispatch::IntegrationTest
   include StatutoryLeaveTestHelper
   setup { prepare_statutory_scenario }
 
+  test "redisplayed childcare form hides and disables time fields without JavaScript" do
+    sign_in_as(@employee)
+
+    post leave_requests_path, params: { leave_request: childcare_attributes.merge(care_relationship: "") }
+
+    assert_response :unprocessable_entity
+    assert_select "[data-time-field][hidden] select[disabled]", count: 2
+  end
+
+  test "childcare requires a complete ISO date of birth" do
+    sign_in_as(@employee)
+
+    assert_no_difference("LeaveRequest.count") do
+      post leave_requests_path, params: { leave_request: childcare_attributes.merge(child_born_on: "2025-01-01T00:00") }
+    end
+
+    assert_response :unprocessable_entity
+  end
+
+  test "maternity registration rejects a document date with a time suffix" do
+    record = LeaveRequest.create!(employee: @employee, leave_type: @maternity,
+      starts_on: Date.new(2026, 10, 1), ends_on: Date.new(2027, 2, 1))
+    sign_in_as(@administrator)
+
+    assert_no_difference("LeaveLegalReview.count") do
+      post register_admin_family_leave_path(record), params: { legal_review: family_review_attributes.merge(
+        document_starts_on: "2026-09-15T00:00", document_ends_on: "2027-02-01") }
+    end
+
+    assert_response :unprocessable_entity
+    assert_predicate record.reload, :pending?
+  end
+
   test "worker requests cross year childcare and only another administrator registers documents" do
     sign_in_as(@employee)
     post leave_requests_path, params: { leave_request: childcare_attributes }
@@ -57,6 +90,7 @@ class StatutoryLeavesControllerTest < ActionDispatch::IntegrationTest
     assert_response :see_other
     assert_predicate record.reload, :interrupted?
     get new_leave_request_path(resumes_request_id: record.id)
+    assert_select "[data-time-field][hidden] select[disabled]", count: 2
     assert_response :success
     assert_select "input[name='leave_request[resumes_request_id]'][value='#{record.id}']"
     post leave_requests_path, params: { leave_request: childcare_attributes.merge(

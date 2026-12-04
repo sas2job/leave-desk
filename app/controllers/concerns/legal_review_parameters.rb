@@ -23,12 +23,7 @@ module LegalReviewParameters
     end
     attributes[:age_boundary_confirmed] = [ "1", "true", true ].include?(age_confirmation)
     %i[document_starts_on document_ends_on working_year_starts_on working_year_ends_on].each do |field|
-      next unless attributes.key?(field)
-
-      value = attributes[field]
-      attributes[field] = Date.iso8601(value) if value&.match?(/\A\d{4}-\d{2}-\d{2}\z/)
-    rescue Date::Error
-      attributes[field] = nil
+      attributes[field] = parse_iso_date(attributes[field]) if attributes.key?(field)
     end
     attributes
   end

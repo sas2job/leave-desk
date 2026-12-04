@@ -9,6 +9,12 @@ class ApplicationController < ActionController::Base
 
   private
 
+  def parse_iso_date(value)
+    Date.iso8601(value) if value&.match?(/\A\d{4}-\d{2}-\d{2}\z/)
+  rescue Date::Error
+    nil
+  end
+
   def require_known_fields!(values, *fields, container:, example:)
     return unless values.is_a?(ActionController::Parameters)
     return if (values.keys - fields.map(&:to_s)).empty?

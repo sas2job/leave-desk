@@ -44,11 +44,18 @@ module Admin
 
     def leave_type_params
       fields = %i[name code holiday_handling active]
-      require_known_fields!(params[:leave_type], *fields, container: "leave_type",
+      raw = params[:leave_type]
+      raise ActionController::ParameterMissing, :leave_type unless raw.is_a?(ActionController::Parameters)
+
+      require_known_fields!(raw, *fields, container: "leave_type",
         example: '{"leave_type":{"name":"Учебный","code":"STUDY",' \
           '"holiday_handling":"include_public_holidays","active":true}}')
-      require_string_fields!(params.expect(leave_type: fields),
-        :name, :code, :holiday_handling)
+      require_string_fields!(raw, :name, :code, :holiday_handling)
+      if raw[:active].is_a?(Array) || raw[:active].is_a?(ActionController::Parameters)
+        raise ActionController::BadRequest, "Expected scalar active value"
+      end
+
+      params.expect(leave_type: fields)
     end
   end
 end

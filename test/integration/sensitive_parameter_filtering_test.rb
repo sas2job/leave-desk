@@ -1,6 +1,25 @@
 require "test_helper"
 
 class SensitiveParameterFilteringTest < ActionDispatch::IntegrationTest
+  test "successful and failed employee updates filter annual entitlement parameters" do
+    administrator = User.create!(name: "Administrator", email_address: "admin@example.test",
+      password: "test-password", role: :administrator)
+    employee = User.create!(name: "Employee", email_address: "employee@example.test", password: "test-password")
+    sign_in_as(administrator)
+
+    [ [ "3", :redirect ], [ "1", :unprocessable_entity ] ].each do |additional_days, status|
+      patch admin_user_path(employee), params: { user: {
+        extended_annual_leave: "1", annual_base_days: "30", annual_additional_days: additional_days,
+        annual_leave_basis: "Test entitlement"
+      } }
+
+      assert_response status
+      %w[extended_annual_leave annual_base_days annual_additional_days annual_leave_basis].each do |field|
+        assert_equal "[FILTERED]", request.filtered_parameters.dig("user", field)
+      end
+    end
+  end
+
   test "successful and failed employee submissions filter personal data" do
     administrator = User.create!(name: "Administrator", email_address: "admin@example.test",
       password: "test-password", role: :administrator)

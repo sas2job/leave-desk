@@ -2,6 +2,19 @@ require "test_helper"
 
 module Admin
   class LeaveTypesControllerTest < ActionDispatch::IntegrationTest
+    test "structured fields reject the entire leave type update" do
+      sign_in_as(@administrator)
+      original_name = @leave_type.name
+
+      %i[code holiday_handling active].each do |field|
+        patch admin_leave_type_path(@leave_type), params: { leave_type: {
+          name: "Changed type", field => [ "invalid" ]
+        } }, as: :json
+
+        assert_response :bad_request
+        assert_equal original_name, @leave_type.reload.name
+      end
+    end
   test "rejects malformed activation flag without changing leave type" do
     sign_in_as(@administrator)
 
