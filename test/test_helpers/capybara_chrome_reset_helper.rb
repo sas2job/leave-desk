@@ -18,6 +18,23 @@ module CapybaraChromeResetHelper
   end
 end
 
+# Turbo can replace the document while Capybara is checking visibility of a
+# node found in the previous document. Chrome 158 reports that stale node as an
+# UnknownError instead of StaleElementReferenceError, so let the selector query
+# retry instead of failing the test.
+module CapybaraChromeStaleNodeHelper
+  STALE_NODE_MESSAGE = "Node with given id does not belong to the document"
+
+  def visible?
+    super
+  rescue Selenium::WebDriver::Error::UnknownError => e
+    raise unless e.message.include?(STALE_NODE_MESSAGE)
+
+    false
+  end
+end
+
 ActiveSupport.on_load(:action_dispatch_system_test_case) do
   Capybara::Selenium::Driver::ChromeDriver.prepend(CapybaraChromeResetHelper)
+  Capybara::Selenium::ChromeNode.prepend(CapybaraChromeStaleNodeHelper)
 end
