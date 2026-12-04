@@ -4,7 +4,7 @@ Leave Desk — приложение на Rails и PostgreSQL для управл
 
 ## Требования
 
-- Ruby 4.0.2;
+- Ruby 4.0.10;
 - Rails 8.1;
 - PostgreSQL 16 или новее.
 
