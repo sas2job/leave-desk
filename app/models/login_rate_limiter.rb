@@ -33,7 +33,10 @@ class LoginRateLimiter
     LoginFailureCounter.with_connection do |connection|
       lock_ids.uniq.sort.each do |lock_id|
         bind = ActiveRecord::Relation::QueryAttribute.new("lock_id", lock_id, integer_type)
-        connection.exec_query("SELECT pg_advisory_xact_lock($1::bigint)", "Login limit lock", [ bind ])
+        connection.exec_query(
+          "SELECT 1 FROM (SELECT pg_advisory_xact_lock($1::bigint)) AS lock",
+          "Login limit lock", [ bind ]
+        )
       end
     end
   end
