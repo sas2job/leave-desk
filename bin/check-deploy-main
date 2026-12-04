@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+main_revision=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')
+if [[ -z "$main_revision" || "$DEPLOY_REVISION" != "$main_revision" ]]; then
+  echo "Deployment stopped because the authorized revision is no longer the main tip" >&2
+  exit 1
+fi

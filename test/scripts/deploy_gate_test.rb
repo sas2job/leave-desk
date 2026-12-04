@@ -2,6 +2,7 @@ require "test_helper"
 require "json"
 require "open3"
 require "tempfile"
+require "tmpdir"
 require "yaml"
 
 class DeployGateTest < ActiveSupport::TestCase
@@ -44,6 +45,61 @@ class DeployGateTest < ActiveSupport::TestCase
     assert_nil authorize["environment"]
     assert_equal "authorize", deploy.fetch("needs")
     assert_equal "needs.authorize.outputs.deploy == 'true'", deploy.fetch("if")
+  end
+
+  test "only authorized deployments enter the same production queue as maintenance" do
+    workflow = YAML.load_file(Rails.root.join(".github/workflows/deploy.yml"))
+    maintenance = YAML.load_file(Rails.root.join(".github/workflows/correct-demo-calendar-2026.yml"))
+    jobs = workflow.fetch("jobs")
+    production_queue = { "group" => "production", "queue" => "max", "cancel-in-progress" => false }
+
+    assert_not workflow.key?("concurrency")
+    assert_not jobs.fetch("authorize").key?("concurrency")
+    assert_equal production_queue, jobs.fetch("deploy").fetch("concurrency")
+    assert_equal production_queue, maintenance.fetch("concurrency")
+  end
+
+  test "automatic deployment rechecks main after the queue and just before publication" do
+    workflow = YAML.load_file(Rails.root.join(".github/workflows/deploy.yml"))
+    deploy = workflow.fetch("jobs").fetch("deploy")
+    steps = deploy.fetch("steps")
+    recheck = steps.find { |step| step["name"] == "Recheck main after waiting for deployment" }
+    publish = steps.find { |step| step["name"] == "Publish deployment configuration atomically" }.fetch("run")
+    build = steps.find { |step| step["id"] == "build" }
+
+    assert_equal "\${{ needs.authorize.outputs.sha }}", deploy.fetch("env").fetch("DEPLOY_REVISION")
+    assert_equal "github.event_name == 'workflow_run'", recheck.fetch("if")
+    assert_equal "bash bin/check-deploy-main", recheck.fetch("run")
+    assert_operator steps.index(recheck), :<, steps.index(build)
+    assert_includes publish, "if [[ \"$GITHUB_EVENT_NAME\" == workflow_run ]]; then\n  bash bin/check-deploy-main\nfi"
+    assert_operator publish.index("bash bin/check-deploy-main"), :<, publish.index("publish-release.sh' '$deployment_root'")
+  end
+
+  test "revision check fails closed for a superseded revision or an empty main tip" do
+    Dir.mktmpdir("leave-desk-deploy-main") do |directory|
+      cli = File.join(directory, "gh")
+      File.write(cli, <<~'SH')
+        #!/bin/sh
+        [ "$*" = "api repos/example/leave-desk/branches/main --jq .commit.sha" ] || exit 3
+        printf '%s\n' "$TEST_MAIN_REVISION"
+      SH
+      File.chmod(0o700, cli)
+      environment = {
+        "PATH" => "#{directory}:#{ENV.fetch('PATH')}",
+        "GITHUB_REPOSITORY" => "example/leave-desk",
+        "DEPLOY_REVISION" => CURRENT_SHA
+      }
+      script = Rails.root.join("bin/check-deploy-main").to_s
+
+      _output, error, status = Open3.capture3(environment.merge("TEST_MAIN_REVISION" => CURRENT_SHA), "bash", script)
+      assert status.success?, error
+
+      [ OLD_SHA, "" ].each do |main_revision|
+        _output, error, status = Open3.capture3(environment.merge("TEST_MAIN_REVISION" => main_revision), "bash", script)
+        assert_equal 1, status.exitstatus
+        assert_includes error, "authorized revision is no longer the main tip"
+      end
+    end
   end
 
   test "deployment bounds internal health checks and reports deadline expiry" do
