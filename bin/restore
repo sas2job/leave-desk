@@ -6,6 +6,9 @@ if [[ $# -ne 1 || -z "$1" || ! -f "$1" ]]; then
   exit 2
 fi
 archive=$1
+if [[ "$archive" != /* ]]; then
+  archive="./$archive"
+fi
 if [[ -z "${RESTORE_DATABASE_URL:-}" ]]; then
   echo "RESTORE_DATABASE_URL is required" >&2
   exit 1
@@ -31,6 +34,9 @@ for prerequisite in dirname basename sha256sum pg_restore stat; do
   fi
 done
 
+archive_directory="$(CDPATH= cd -P -- "$(dirname -- "$archive")" && pwd -P)"
+archive_name="$(basename -- "$archive")"
+archive="${archive_directory%/}/$archive_name"
 checksum="$archive.sha256"
 if [[ ! -f "$checksum" ]]; then
   echo "Checksum file is missing for the selected archive" >&2
@@ -40,8 +46,6 @@ if (( $(stat -Lc %s -- "$checksum") > 512 )); then
   echo "Checksum file exceeds 512 bytes; expected one SHA-256 entry" >&2
   exit 2
 fi
-archive_directory="$(dirname -- "$archive")"
-archive_name="$(basename -- "$archive")"
 mapfile -t checksum_entries < "$checksum"
 if [[ "${#checksum_entries[@]}" -ne 1 ||
       ! "${checksum_entries[0]}" =~ ^([[:xdigit:]]{64})[[:space:]][[:space:]](.+)$ ||

@@ -14,7 +14,7 @@ class RestoreScriptTest < ActiveSupport::TestCase
 
       assert status.success?, "#{output}\n#{error}"
       arguments = File.readlines(calls, chomp: true)
-      assert_equal archive, arguments.last
+      assert_equal File.realpath(archive), arguments.last
       assert_equal "--", arguments[-2]
       assert_equal [ "--dbname=postgresql:///isolated" ], arguments.grep(/\A--dbname=/)
       %w[--exit-on-error --single-transaction --no-owner --no-privileges].each do |option|
@@ -26,13 +26,48 @@ class RestoreScriptTest < ActiveSupport::TestCase
 
   test "treats a leading dash archive name as a file" do
     with_restore_environment do |directory, environment, calls|
-      create_archive(directory, "--clean", "valid archive")
+      archive = create_archive(directory, "--clean", "valid archive")
 
       output, error, status = Open3.capture3(environment, Rails.root.join("bin/restore").to_s,
         "--clean", chdir: directory)
 
       assert status.success?, "#{output}\n#{error}"
-      assert_equal [ "--", "--clean" ], File.readlines(calls, chomp: true).last(2)
+      assert_equal [ "--", File.realpath(archive) ], File.readlines(calls, chomp: true).last(2)
+    end
+  end
+
+  test "ignores CDPATH when verifying a relative archive" do
+    with_restore_environment do |directory, environment, calls|
+      expected_parent = File.join(directory, "backups")
+      alternate_root = File.join(directory, "alternate")
+      alternate_parent = File.join(alternate_root, "backups")
+      FileUtils.mkdir_p([ expected_parent, alternate_parent ])
+      expected = create_archive(expected_parent, "leave-desk.dump", "valid archive")
+      create_archive(alternate_parent, "leave-desk.dump", "valid archive")
+      File.binwrite(expected, "damaged archive")
+
+      _output, error, status = Open3.capture3(environment.merge("CDPATH" => alternate_root),
+        Rails.root.join("bin/restore").to_s, "backups/leave-desk.dump", chdir: directory)
+
+      assert_equal 2, status.exitstatus
+      assert_includes error, "checksum does not match"
+      assert_not File.exist?(calls)
+    end
+  end
+
+  test "resolves a relative parent physically when it contains a symlink followed by dot dot" do
+    with_restore_environment do |directory, environment, calls|
+      actual_parent = File.join(directory, "physical")
+      child = File.join(actual_parent, "child")
+      FileUtils.mkdir_p(child)
+      File.symlink(child, File.join(directory, "link"))
+      archive = create_archive(actual_parent, "leave-desk.dump", "valid archive")
+
+      output, error, status = Open3.capture3(environment, Rails.root.join("bin/restore").to_s,
+        "link/../leave-desk.dump", chdir: directory)
+
+      assert status.success?, "#{output}\n#{error}"
+      assert_equal File.realpath(archive), File.readlines(calls, chomp: true).last
     end
   end
 
