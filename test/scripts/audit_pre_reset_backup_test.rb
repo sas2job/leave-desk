@@ -5,6 +5,21 @@ require "open3"
 require "tmpdir"
 
 class AuditPreResetBackupTest < ActiveSupport::TestCase
+  test "demo backup verification waits for the final isolated PostgreSQL server" do
+    with_fake_commands do |environment|
+      output, error, status = Open3.capture3(environment.merge(
+        "DEMO_BACKUP_ARCHIVE" => "/var/backups/leave-desk/demo-2026-before-correction-abcd1234",
+        "FAKE_DB_READY_FAILURES" => "1"
+      ), "bash", Rails.root.join("deploy/verify-demo-backup.sh").to_s)
+
+      assert status.success?, error
+      assert_includes output, "users|requests|events=3|2|1"
+      assert_equal 2, File.readlines(environment.fetch("DB_READY_LOG")).size
+      actions = File.read(environment.fetch("DOCKER_LOG"))
+      assert_includes actions, "pg_isready -q -h 127.0.0.1 -U postgres -d restore_check"
+      assert_operator actions.rindex("pg_isready"), :<, actions.index("pg_restore")
+    end
+  end
   test "restores an archive in an isolated container and prints only aggregates" do
     with_fake_commands do |environment|
       output, error, status = run_audit(environment)
@@ -15,7 +30,7 @@ class AuditPreResetBackupTest < ActiveSupport::TestCase
       assert_includes output, "approvals without notifications=1"
       actions = File.read(environment.fetch("DOCKER_LOG"))
       assert_includes actions, "--network none"
-      assert_includes actions, "-d audit -Atqc SELECT 1"
+      assert_includes actions, "pg_isready -q -h 127.0.0.1 -U postgres -d audit"
       assert_includes actions, "pg_restore"
       assert_includes actions, "--no-owner --no-privileges"
       assert_includes actions, "stop leave-desk-history-audit-test"
@@ -123,17 +138,18 @@ class AuditPreResetBackupTest < ActiveSupport::TestCase
         printf '%s\n' "$*" >> "$DOCKER_LOG"
         case "$*" in
           run\ *) printf 'fake-container\n' ;;
-          *'-Atqc SELECT 1'*)
+          *'pg_isready -q -h 127.0.0.1 -U postgres -d '*)
             printf 'attempt\n' >> "$DB_READY_LOG"
             attempts=$(wc -l < "$DB_READY_LOG")
             if [ "$attempts" -le "${FAKE_DB_READY_FAILURES:-0}" ]; then exit 1; fi
-            printf '1\n' ;;
+            ;;
           *pg_restore*)
             if [ -n "${FAKE_RESTORE_ERROR:-}" ]; then
               printf '%s\n' "$FAKE_RESTORE_ERROR" >&2
               exit 71
             fi
             cat >/dev/null ;;
+          *'-d restore_check -Atqc SELECT (SELECT COUNT(*) FROM users)'*) printf '3|2|1\n' ;;
           *schema_migrations*) printf '%s\n' "$FAKE_MIGRATION_PRESENT" ;;
           *psql*' -c '*) printf '%s\n' "$FAKE_WITHOUT_NOTIFICATION" ;;
           *psql*) cat >/dev/null; printf '%s\n' "$FAKE_COUNTS" ;;

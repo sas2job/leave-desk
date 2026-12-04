@@ -26,7 +26,7 @@ docker run -d --rm --network none --memory 512m --name "$container" \
 container_started=1
 ready=0
 for _ in $(seq 1 30); do
-  if [ "$(docker exec "$container" psql -X -U postgres -d restore_check -Atqc 'SELECT 1' 2>/dev/null)" = 1 ]; then ready=1; break; fi
+  if docker exec "$container" pg_isready -q -h 127.0.0.1 -U postgres -d restore_check; then ready=1; break; fi
   sleep 1
 done
 test "$ready" -eq 1
