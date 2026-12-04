@@ -16,11 +16,16 @@ class FederalCalendarImporter
     validate_structure!(data)
     data = normalize_dates!(data)
 
-    FederalCalendar.transaction do
-      calendar = FederalCalendar.lock("FOR UPDATE").find_by(year: data.fetch("year"))
+    year = data.fetch("year")
+    unless SupportedCalendarPeriod::YEARS.cover?(year)
+      raise InvalidFile, "Год должен быть от #{SupportedCalendarPeriod::YEARS.first} до #{SupportedCalendarPeriod::YEARS.last}"
+    end
+
+    FederalCalendar.with_year_lock(year) do
+      calendar = FederalCalendar.lock("FOR UPDATE").find_by(year:)
       raise InvalidFile, "Календарь года уже существует; укажите замену явно" if calendar && !replace
 
-      calendar ||= FederalCalendar.new(year: data.fetch("year"))
+      calendar ||= FederalCalendar.new(year:)
       calendar.assign_attributes(legal_basis: data.fetch("legal_basis"),
         public_holidays: data.fetch("public_holidays"), transfers: data.fetch("transfers"))
       calendar.save!

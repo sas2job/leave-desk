@@ -202,6 +202,9 @@ class FederalCalendar < ApplicationRecord
     errors.add(:transfers, "должны относиться к выбранному году") if pairs.flatten.any? { |date| date.year != year }
     errors.add(:transfers, "не могут переносить день на сам себя") if pairs.any? { |from, to| from == to }
     errors.add(:transfers, "не могут повторять исходные или новые даты") if pairs.map(&:first).uniq.size != pairs.size || pairs.map(&:last).uniq.size != pairs.size
+    if (pairs.map(&:first) & pairs.map(&:last)).any?
+      errors.add(:transfers, "не могут использовать одну дату как исходную и новую")
+    end
     return if errors[:public_holidays].any? || errors[:transfers].any?
 
     holiday_set = holidays.to_set

@@ -2,6 +2,18 @@ require "test_helper"
 
 module Admin
   class FederalCalendarsControllerTest < ActionDispatch::IntegrationTest
+    test "structured holiday input rejects the entire federal calendar update" do
+      sign_in_as(@administrator)
+      calendar = FederalCalendar.create!(year: 2041, legal_basis: "Initial",
+        public_holidays: [ Date.new(2041, 1, 1) ])
+
+      patch admin_federal_calendar_path(calendar), params: { federal_calendar: {
+        legal_basis: "Changed", public_holidays_input: [ "2041-01-02" ]
+      } }, as: :json
+
+      assert_response :bad_request
+      assert_equal "Initial", calendar.reload.legal_basis
+    end
     setup do
       @administrator = User.create!(name: "Administrator", email_address: "admin@example.test",
         password: "test-password", role: :administrator)

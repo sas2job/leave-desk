@@ -1,6 +1,15 @@
 require "test_helper"
 
 class FederalCalendarTest < ActiveSupport::TestCase
+  test "a transferred day cannot be a source and a destination" do
+    calendar = FederalCalendar.new(year: 2026, legal_basis: "Test",
+      public_holidays: [ Date.new(2026, 1, 1) ],
+      transfers: [ { "from" => "2026-03-07", "to" => "2026-03-09" },
+        { "from" => "2026-03-09", "to" => "2026-03-10" } ])
+
+    assert_not calendar.valid?
+    assert_includes calendar.errors[:transfers], "не могут использовать одну дату как исходную и новую"
+  end
   test "calendar separates holidays from transferred days off" do
     calendar = FederalCalendar.create!(year: 2026, legal_basis: "Статья 112 ТК РФ; постановление о переносах",
       public_holidays: RussianFederalHoliday.fixed_dates_for(2026),

@@ -29,7 +29,8 @@ module Admin
     def update
       attributes = calendar_params(include_identity: false)
       set_calendar
-      if @calendar.update(attributes)
+      saved = FederalCalendar.with_year_lock(@calendar.year) { @calendar.reload.update(attributes) }
+      if saved
         redirect_to admin_regional_calendars_path, notice: "Региональный календарь обновлён."
       else
         set_region_options

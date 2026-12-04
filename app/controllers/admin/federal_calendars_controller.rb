@@ -46,7 +46,9 @@ module Admin
     end
 
     def update
-      if @calendar.update(calendar_params(include_year: false))
+      attributes = calendar_params(include_year: false)
+      saved = FederalCalendar.with_year_lock(@calendar.year) { @calendar.reload.update(attributes) }
+      if saved
         redirect_to admin_federal_calendars_path, notice: "Федеральный календарь обновлён."
       else
         render :edit, status: :unprocessable_entity
@@ -66,10 +68,14 @@ module Admin
     def calendar_params(include_year:)
       fields = %i[legal_basis public_holidays_input transfers_input]
       fields.unshift(:year) if include_year
-      require_known_fields!(params[:federal_calendar], *fields, container: "federal_calendar",
+      raw = params[:federal_calendar]
+      raise ActionController::ParameterMissing, :federal_calendar unless raw.is_a?(ActionController::Parameters)
+
+      require_known_fields!(raw, *fields, container: "federal_calendar",
         example: '{"federal_calendar":{"year":"2026","legal_basis":"НПА",' \
           '"public_holidays_input":"2026-01-01","transfers_input":""}}')
-      require_string_fields!(params.expect(federal_calendar: fields), *fields)
+      require_string_fields!(raw, *fields)
+      params.expect(federal_calendar: fields)
     end
   end
 end
