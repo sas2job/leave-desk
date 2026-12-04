@@ -83,6 +83,7 @@ leave-desk-session-prune.timer
 publish-release.sh
 rollback.sh
 schema-compatibility
+schema-compatibility.sh
 verify-container-logging.sh
 wait-for-health.sh'
 
@@ -98,7 +99,26 @@ if [ ! -f "$staging_directory/SHA256SUMS" ] || [ -L "$staging_directory/SHA256SU
   exit 1
 fi
 
+if ! awk -v required="$required_files" '
+  BEGIN {
+    split(required, files, "\n")
+    for (i in files) remaining[files[i]] = 1
+  }
+  NF != 2 || length($1) != 64 || $1 !~ /^[[:xdigit:]]+$/ || !($2 in remaining) { exit 1 }
+  { delete remaining[$2] }
+  END { for (file in remaining) exit 1 }
+' "$staging_directory/SHA256SUMS"; then
+  echo "Release manifest must list each required file exactly once" >&2
+  exit 1
+fi
+
 (cd "$staging_directory" && sha256sum --check --strict SHA256SUMS)
+
+. "$staging_directory/schema-compatibility.sh"
+release_generation=$(read_schema_generation "$staging_directory/schema-compatibility" \
+  "release schema compatibility")
+rollback_floor=$(read_schema_rollback_floor "$deployment_root")
+check_schema_compatibility "$release_generation" "$rollback_floor"
 
 umask 077
 release_environment=$(mktemp "$staging_directory/.release.env.XXXXXX")

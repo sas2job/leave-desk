@@ -6,45 +6,14 @@ if [ "$#" -ne 0 ]; then
   exit 64
 fi
 
-read_generation() {
-  generation_file=$1
-  generation_label=$2
-
-  if [ ! -f "$generation_file" ] || [ -L "$generation_file" ]; then
-    echo "Missing or unsafe $generation_label: $generation_file" >&2
-    return 1
-  fi
-
-  generation_value=$(cat "$generation_file")
-  case "$generation_value" in
-    "" | *[!0-9]*)
-      echo "Invalid $generation_label: $generation_file" >&2
-      return 1
-      ;;
-  esac
-  if [ "${#generation_value}" -ne 14 ]; then
-    echo "Invalid $generation_label: $generation_file" >&2
-    return 1
-  fi
-
-  printf '%s\n' "$generation_value"
-}
-
 script_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+. "$script_directory/schema-compatibility.sh"
 deployment_root=${LEAVE_DESK_DEPLOYMENT_ROOT:-$(dirname -- "$(dirname -- "$script_directory")")}
 rollback_floor_file="$deployment_root/schema-rollback-floor"
-release_generation=$(read_generation "$script_directory/schema-compatibility" \
+release_generation=$(read_schema_generation "$script_directory/schema-compatibility" \
   "release schema compatibility")
-
-rollback_floor=00000000000000
-if [ -e "$rollback_floor_file" ] || [ -L "$rollback_floor_file" ]; then
-  rollback_floor=$(read_generation "$rollback_floor_file" "schema rollback floor")
-fi
-
-if [ "$release_generation" -lt "$rollback_floor" ]; then
-  echo "Release schema compatibility $release_generation is below rollback floor $rollback_floor" >&2
-  exit 1
-fi
+rollback_floor=$(read_schema_rollback_floor "$deployment_root")
+check_schema_compatibility "$release_generation" "$rollback_floor"
 
 "$script_directory/compose.sh" stop web
 if ! "$script_directory/compose.sh" up -d --no-deps db; then

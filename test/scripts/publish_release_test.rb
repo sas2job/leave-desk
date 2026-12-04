@@ -24,9 +24,56 @@ class PublishReleaseTest < ActiveSupport::TestCase
     publish-release.sh
     rollback.sh
     schema-compatibility
+    schema-compatibility.sh
     verify-container-logging.sh
     wait-for-health.sh
   ].freeze
+
+  test "rejects a release below the applied floor before publishing it" do
+    with_staged_release do |root, staging, environment|
+      File.write(File.join(root, "schema-rollback-floor"), "20261112000002\n")
+      File.write(File.join(staging, "schema-compatibility"), "20261106000002\n")
+      write_manifest(staging)
+
+      output, error, status = publish(root, staging, environment:)
+
+      assert_not status.success?, output
+      assert_includes error, "below rollback floor 20261112000002"
+      assert_equal "releases/old-release", File.readlink(File.join(root, "current"))
+      assert_not File.exist?(File.join(root, "releases", "new-release"))
+      assert_path_exists staging
+    end
+  end
+
+  test "rejects an invalid schema marker before switching the current release" do
+    with_staged_release do |root, staging, environment|
+      File.write(File.join(staging, "schema-compatibility"), "invalid\n")
+      write_manifest(staging)
+
+      output, error, status = publish(root, staging, environment:)
+
+      assert_not status.success?, output
+      assert_includes error, "Invalid release schema compatibility"
+      assert_equal "releases/old-release", File.readlink(File.join(root, "current"))
+    end
+  end
+
+  test "requires the manifest to list each release file exactly once" do
+    with_staged_release do |root, staging, environment|
+      manifest = File.join(staging, "SHA256SUMS")
+      entries = File.readlines(manifest)
+
+      [ entries.drop(1), entries + [ entries.first ] ].each do |invalid_entries|
+        File.write(manifest, invalid_entries.join)
+
+        _output, error, status = publish(root, staging, environment:)
+
+        assert_not status.success?
+        assert_includes error, "Release manifest must list each required file exactly once"
+        assert_equal "releases/old-release", File.readlink(File.join(root, "current"))
+      end
+    end
+  end
   IMAGE = "ghcr.io/example/leave-desk@sha256:#{'a' * 64}"
   REPLACEMENT_IMAGE = "ghcr.io/example/leave-desk@sha256:#{'b' * 64}"
 

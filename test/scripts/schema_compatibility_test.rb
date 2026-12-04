@@ -5,11 +5,11 @@ require "tmpdir"
 require "yaml"
 
 class SchemaCompatibilityTest < ActiveSupport::TestCase
-  GENERATION = "20261014144746"
-  OLDER_GENERATION = "20261001000000"
+  GENERATION = "20261112000002"
+  OLDER_GENERATION = "20261106000002"
 
   test "stops the old writer before migration and raises the rollback floor" do
-    with_migration_environment do |root, release, environment|
+    with_migration_environment(floor: OLDER_GENERATION) do |root, release, environment|
       output, error, status = apply_migrations(release, environment:)
 
       assert status.success?, "#{output}\n#{error}"
@@ -91,7 +91,7 @@ class SchemaCompatibilityTest < ActiveSupport::TestCase
     deploy = steps.find { |step| step["name"] == "Deploy tested image" }
 
     assert_includes publish.fetch("run"), "apply-migrations.sh"
-    assert_includes publish.fetch("run"), "schema-compatibility"
+    assert_includes publish.fetch("run"), "schema-compatibility schema-compatibility.sh"
 
     commands = deploy.fetch("run")
     pull_position = commands.index("./current/compose.sh pull web migrate")
@@ -108,14 +108,15 @@ class SchemaCompatibilityTest < ActiveSupport::TestCase
 
   private
 
-  def with_migration_environment(floor: nil)
+  def with_migration_environment(floor:)
     Dir.mktmpdir("leave-desk-schema-migration-test") do |root|
       release = File.join(root, "releases", "new-release")
       FileUtils.mkdir_p(release)
-      FileUtils.cp(Rails.root.join("deploy/apply-migrations.sh"), release)
-      File.write(File.join(release, "schema-compatibility"), "#{GENERATION}\n")
+      %w[apply-migrations.sh schema-compatibility schema-compatibility.sh].each do |file|
+        FileUtils.cp(Rails.root.join("deploy", file), release)
+      end
       write_migration_compose(File.join(release, "compose.sh"))
-      File.write(File.join(root, "schema-rollback-floor"), "#{floor}\n") if floor
+      File.write(File.join(root, "schema-rollback-floor"), "#{floor}\n")
 
       environment = {
         "LEAVE_DESK_DEPLOYMENT_ROOT" => root,
