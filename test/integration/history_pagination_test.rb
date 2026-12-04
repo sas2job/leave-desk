@@ -79,6 +79,9 @@ class HistoryPaginationTest < ActionDispatch::IntegrationTest
   test "rejects malformed cursors on every history page" do
     sign_in_as(@manager)
     [ manager_leave_requests_path, notifications_path ].each do |path|
+      get "#{path}?before"
+      assert_response :bad_request
+
       [ "0", "-1", "1x", "9223372036854775808" ].each do |cursor|
         get path, params: { before: cursor }
         assert_response :bad_request
@@ -87,6 +90,8 @@ class HistoryPaginationTest < ActionDispatch::IntegrationTest
 
     sign_in_as(@employee)
     get leave_requests_path, params: { before: [ "1" ] }
+    assert_response :bad_request
+    get "#{leave_requests_path}?before"
     assert_response :bad_request
   end
 

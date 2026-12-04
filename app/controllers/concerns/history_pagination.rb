@@ -13,8 +13,9 @@ module HistoryPagination
   end
 
   def history_cursor
+    return unless params.key?(:before)
+
     raw = params[:before]
-    return if raw.nil?
 
     unless raw.is_a?(String) && raw.valid_encoding? && raw.match?(/\A[1-9]\d{0,18}\z/) &&
         raw.to_i <= MAX_CURSOR_ID
